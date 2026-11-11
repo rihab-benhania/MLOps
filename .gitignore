@@ -1,2 +1,6 @@
-venv
-mlflow.dbmodel/
+venv/
+mlflow.db
+model/
+mlruns/
+__pycache__/
+*.pyc
