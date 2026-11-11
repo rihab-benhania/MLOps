@@ -1,21 +1,31 @@
+# ===== 1. Importer les bibliothèques =====
+import os
 from typing import Literal
 
-from fastapi import FastAPI
 import mlflow
 import mlflow.sklearn
 import pandas as pd
+from fastapi import FastAPI
 from pydantic import BaseModel
 
-# ===== 1. Initialisation de l'application FastAPI =====
+# ===== 2. Créer l'application =====
 app = FastAPI(title="API Churn")
 
-# ===== 2. Chargement du modèle « champion » au démarrage =====
-# Le modèle est chargé une seule fois au démarrage pour optimiser les performances
-mlflow.set_tracking_uri("sqlite:///mlflow.db")
-model = mlflow.sklearn.load_model("models:/churn-model@champion")
+# ===== 3. Lire la configuration dans les variables d'environnement =====
+# Rien n'est écrit « en dur » : le même code marche sur le poste, dans un
+# conteneur seul, ou dans Docker Compose. Seules les variables changent.
+# os.getenv("NOM", "valeur"): valeur de la variable, ou valeur par défaut si elle n'existe pas
+TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
+MODEL_URI = os.getenv("MODEL_URI", "models:/churn-model@champion")
+
+# ===== 4. Charger le champion UNE SEULE FOIS, au démarrage =====
+# MODEL_URI peut être une adresse du Registry (models:/...) ou un simple dossier (model)
+mlflow.set_tracking_uri(TRACKING_URI)
+model = mlflow.sklearn.load_model(MODEL_URI)
+print(f"Modèle chargé depuis: {MODEL_URI}")
 
 
-# ===== 3. Définition et validation du schéma d'entrée =====
+# ===== 5. Décrire les données attendues (validées automatiquement) =====
 class Client(BaseModel):
     age: int
     salaire: float
@@ -24,28 +34,26 @@ class Client(BaseModel):
     consommation: float
 
 
-# ===== 4. Route /health : Vérification de l'état de l'API =====
+# ===== 6. Route /health : vérifier que l'API est en vie =====
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 
-# ===== 5. Route /predict : Traitement et prédiction du churn =====
+# ===== 7. Route /predict : recevoir un client, renvoyer la prédiction =====
 @app.post("/predict")
 def predict(client: Client):
-    # a) Transformation des données reçues en DataFrame d'une seule ligne
-    df_client = pd.DataFrame([client.model_dump()])
-
-    # b) One-Hot Encoding de la variable catégorielle « abonnement »
-    df_encoded = pd.get_dummies(df_client)
-
-    # c) Alignment sur les colonnes exactes attendues par le modèle (valeurs manquantes à 0)
-    df_prepared = df_encoded.reindex(columns=model.feature_names_in_, fill_value=0)
-
-    # d) Calcul de la prédiction (1 = départ, 0 = fidélité)
-    prediction = int(model.predict(df_prepared)[0])
-
+    # a) transformer le client reçu en tableau d'une ligne
+    ligne = pd.DataFrame([client.model_dump()])
+    # b) transformer le texte « abonnement » en colonnes 0/1, comme à l'entraînement
+    ligne = pd.get_dummies(ligne)
+    # c) garder les colonnes du modèle, dans le bon ordre; les absentes valent 0
+    ligne = ligne.reindex(columns=model.feature_names_in_, fill_value=0)
+    # d) prédire : 1 = part, 0 = reste
+    resultat = int(model.predict(ligne)[0])
     return {
-        "churn": prediction,
-        "message": "Le client va partir" if prediction == 1 else "Le client reste",
+        "churn": resultat,
+        "message": (
+            "Le client va partir" if resultat == 1 else "Le client reste"
+        ),
     }
