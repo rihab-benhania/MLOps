@@ -4,3 +4,4 @@ model/
 mlruns/
 __pycache__/
 *.pyc
+token GHCR
